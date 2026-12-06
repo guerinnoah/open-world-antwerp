@@ -14,14 +14,16 @@ export interface InputState {
   punch: boolean;
   siren: boolean;
   view: boolean; // one-shot
+  tap: { x: number; y: number; w: number; h: number } | null; // px within the canvas, and its size
 }
-
-export type Seat = 'foot' | 'vehicle' | 'emergency';
 
 const DEADZONE = 0.15;
 const dead = (v: number) => (Math.abs(v) < DEADZONE ? 0 : (v - Math.sign(v) * DEADZONE) / (1 - DEADZONE));
 const clamp1 = (v: number) => Math.max(-1, Math.min(1, v));
 const CLICK_SLOP = 6; // px; less is a punch click, not a look drag
+const HOLD = 250; // ms
+const HOLD_SLOP = 16; // px
+export const gesture = (moved: number, ms: number): 'tap' | 'hold' | null => (moved >= HOLD_SLOP ? null : ms < HOLD ? 'tap' : 'hold');
 
 export class Input {
   readonly touch = coarsePointer();
@@ -30,12 +32,11 @@ export class Input {
   private punchQueued = false;
   private sirenQueued = false;
   private viewQueued = false;
-  private touchRoot: HTMLDivElement | null = null;
-  private sirenButton: HTMLButtonElement | null = null;
+  private tapQueued: InputState['tap'] = null;
+  private actionButton: HTMLButtonElement | null = null;
   private look = { x: 0, y: 0 };
-  private drag: { id: number; x: number; y: number; moved: number } | null = null;
+  private drag: { id: number; x: number; y: number; x0: number; y0: number; moved: number; t0: number; ts: number; touch: boolean } | null = null;
   private stick: { id: number | null; x: number; y: number; cx: number; cy: number } = { id: null, x: 0, y: 0, cx: 0, cy: 0 };
-  private touchHandbrake = false;
   private padActionHeld = false;
   private padPunchHeld = false;
   private padSirenHeld = false;
@@ -52,11 +53,15 @@ export class Input {
       if (e.code.startsWith('Arrow') || e.code === 'Space') e.preventDefault();
     });
     addEventListener('keyup', (e) => this.keys.delete(e.code));
-    addEventListener('blur', () => this.keys.clear());
+    addEventListener('blur', () => {
+      this.keys.clear();
+      this.drag = null;
+    });
 
     canvas.addEventListener('pointerdown', (e) => {
       if (this.drag) return;
-      this.drag = { id: e.pointerId, x: e.clientX, y: e.clientY, moved: 0 };
+      const { clientX: x, clientY: y } = e;
+      this.drag = { id: e.pointerId, x, y, x0: x, y0: y, moved: 0, t0: performance.now(), ts: e.timeStamp, touch: e.pointerType !== 'mouse' };
       canvas.setPointerCapture(e.pointerId);
     });
     canvas.addEventListener('pointermove', (e) => {
@@ -64,7 +69,7 @@ export class Input {
       const scale = e.pointerType === 'touch' ? 0.008 : 0.005;
       this.look.x += (e.clientX - this.drag.x) * scale;
       this.look.y += (e.clientY - this.drag.y) * scale;
-      this.drag.moved += Math.hypot(e.clientX - this.drag.x, e.clientY - this.drag.y);
+      this.drag.moved = Math.max(this.drag.moved, Math.hypot(e.clientX - this.drag.x0, e.clientY - this.drag.y0));
       this.drag.x = e.clientX;
       this.drag.y = e.clientY;
     });
@@ -72,10 +77,18 @@ export class Input {
       if (this.drag?.id === e.pointerId) this.drag = null;
     };
     canvas.addEventListener('pointerup', (e) => {
-      if (this.drag?.id === e.pointerId && e.pointerType === 'mouse' && e.button === 0 && this.drag.moved < CLICK_SLOP) this.punchQueued = true;
+      const d = this.drag;
+      if (d?.id === e.pointerId && e.button === 0) {
+        if (!d.touch) this.punchQueued ||= d.moved < CLICK_SLOP;
+        else if (gesture(d.moved, e.timeStamp - d.ts) === 'tap') {
+          const r = canvas.getBoundingClientRect();
+          this.tapQueued = { x: e.clientX - r.left, y: e.clientY - r.top, w: r.width, h: r.height };
+        }
+      }
       endDrag(e);
     });
     canvas.addEventListener('pointercancel', endDrag);
+    canvas.addEventListener('lostpointercapture', endDrag);
 
     if (this.touch) this.createTouchControls();
   }
@@ -96,6 +109,7 @@ export class Input {
     let punch = this.punchQueued;
     let siren = this.sirenQueued;
     let view = this.viewQueued;
+    const tap = this.tapQueued;
 
     for (const pad of navigator.getGamepads?.() ?? []) {
       if (!pad || pad.mapping !== 'standard') continue;
@@ -127,31 +141,30 @@ export class Input {
       throttle -= this.stick.y;
       sprint ||= Math.hypot(this.stick.x, this.stick.y) > 0.95;
     }
-    handbrake ||= this.touchHandbrake;
+    const d = this.drag;
+    handbrake ||= !!d?.touch && throttle < 0.1 && gesture(d.moved, performance.now() - d.t0) === 'hold'; // not while accelerating: a resting thumb
 
     this.look.x = this.look.y = 0;
     this.actionQueued = this.punchQueued = this.sirenQueued = this.viewQueued = false;
+    this.tapQueued = null;
     lookX *= settings.lookSpeed;
     lookY *= settings.lookSpeed * (settings.invertLook ? -1 : 1);
-    return { steer: clamp1(steer), throttle: clamp1(throttle), handbrake, sprint, lookX, lookY, action, horn, punch, siren, view };
+    return { steer: clamp1(steer), throttle: clamp1(throttle), handbrake, sprint, lookX, lookY, action, horn, punch, siren, view, tap };
   }
 
-  set seat(seat: Seat) {
-    if (!this.touchRoot || this.touchRoot.dataset.seat === seat) return;
-    this.touchRoot.dataset.seat = seat;
-    this.sirenButton!.textContent = seat === 'emergency' ? 'Siren' : 'Punch';
-    this.touchHandbrake = false; // a hidden button never sees its pointerup
+  set actionLabel(text: string) {
+    const b = this.actionButton;
+    if (!b || b.textContent === text) return;
+    b.textContent = text;
+    b.hidden = !text;
   }
 
   private createTouchControls() {
-    const root = (this.touchRoot = document.createElement('div'));
+    const root = document.createElement('div');
     root.id = 'touch';
-    root.dataset.seat = 'foot';
     root.innerHTML = `
       <div class="stick" aria-hidden="true"><div class="knob"></div></div>
-      <button class="btn action" type="button" aria-label="Get in or out">E</button>
-      <button class="btn punch" type="button">Punch</button>
-      <button class="btn handbrake" type="button">Handbrake</button>`;
+      <button class="action" type="button" hidden></button>`;
     document.body.append(root);
 
     const stick = root.querySelector<HTMLDivElement>('.stick')!;
@@ -191,17 +204,8 @@ export class Input {
     stick.addEventListener('touchend', release);
     stick.addEventListener('touchcancel', release);
 
-    root.querySelector('.action')!.addEventListener('pointerdown', () => (this.actionQueued = true));
-    this.sirenButton = root.querySelector<HTMLButtonElement>('.punch')!;
-    this.sirenButton.addEventListener('pointerdown', () => {
-      if (root.dataset.seat === 'emergency') this.sirenQueued = true;
-      else this.punchQueued = true;
-    });
-    const handbrake = root.querySelector<HTMLButtonElement>('.handbrake')!;
-    handbrake.addEventListener('pointerdown', () => (this.touchHandbrake = true));
-    for (const ev of ['pointerup', 'pointercancel', 'pointerleave']) {
-      handbrake.addEventListener(ev, () => (this.touchHandbrake = false));
-    }
+    this.actionButton = root.querySelector<HTMLButtonElement>('.action')!;
+    this.actionButton.addEventListener('pointerdown', () => (this.actionQueued = true));
     root.addEventListener('contextmenu', (e) => e.preventDefault());
     this.canvas.addEventListener('contextmenu', (e) => e.preventDefault());
   }

@@ -50,7 +50,7 @@ describe('key bindings', () => {
     settings.keys = { forward: 'Numpad8' };
     expect(moveKeys()).toBe('Num 8 A S D');
     settings.keys = { use: 'KeyG' };
-    expect(keyHint('Steal this car', false)).toBe('Steal this car [G]');
+    expect(keyHint('Steal this car')).toBe('Steal this car [G]');
     expect(controlLines(null, false, false)).toContain('G — Enter / use');
   });
 });

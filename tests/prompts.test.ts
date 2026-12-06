@@ -10,9 +10,8 @@ const vehicle = (s: VehicleSpec, colour = 0x333333) => ({ spec: s, colour }) as 
 const ride = (r: unknown) => r as Ride;
 
 describe('prompts', () => {
-  it('puts the key after the verb, or after a colon on touch screens', () => {
-    expect(keyHint('Get out', false)).toBe('Get out [E]');
-    expect(keyHint('Get out', true)).toBe('Get out: E');
+  it('puts the key after the verb', () => {
+    expect(keyHint('Get out')).toBe('Get out [E]');
   });
 
   it('lists the keys that work for what you are in', () => {

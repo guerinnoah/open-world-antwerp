@@ -4,7 +4,7 @@ import { VEHICLE_NAMES, isBus, isEmergency, isMotorbike, twoWheeled, type Vehicl
 import { keyLabel, moveKeys, type Action } from '../core/keys';
 import type { Ride } from './boarding';
 
-export const keyHint = (verb: string, touch: boolean) => (touch ? `${verb}: E` : `${verb} [${keyLabel('use')}]`);
+export const keyHint = (verb: string) => `${verb} [${keyLabel('use')}]`;
 
 export function vehicleName(v: Vehicle): string {
   if (isVelo(v)) return 'Velo';

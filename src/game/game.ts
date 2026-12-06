@@ -3,7 +3,7 @@ import { isVelo, type Bikes } from '../actors/bikes';
 import { Buses } from '../actors/buses';
 import type { Crowd } from '../actors/crowd';
 import { Cyclists } from '../actors/cyclists';
-import { Pedestrians } from '../actors/pedestrians';
+import { Pedestrians, type Ped } from '../actors/pedestrians';
 import { MAX_HEALTH, PLAYER_LOOK, Player } from '../actors/player';
 import type { Motorbikes } from '../actors/motorbikes';
 import type { Scooters } from '../actors/scooters';
@@ -51,9 +51,10 @@ export interface Start {
 
 export const CENTRAAL_START: Start = { x: 1491, z: 372, yaw: Math.PI, intro: true };
 export const GROTE_MARKT_START: Start = { x: 12, z: 2, yaw: -3.09, intro: false };
-const IDLE: InputState = { steer: 0, throttle: 0, handbrake: false, sprint: false, lookX: 0, lookY: 0, action: false, horn: false, punch: false, siren: false, view: false };
+const IDLE: InputState = { steer: 0, throttle: 0, handbrake: false, sprint: false, lookX: 0, lookY: 0, action: false, horn: false, punch: false, siren: false, view: false, tap: null };
 const PUNCH_SEEK = 2.2; // m, centre to centre
 const PUNCH_REACH = 1.4; // m
+const TAP_SLOP = 30; // px
 const DEFEAT_TIME = 2.5; // s
 const DEAD: InputState = { ...IDLE, handbrake: true };
 const POLICE_HQ = { lat: 51.2149, lon: 4.40495 }; // the Oudaan police tower, OSM node 13374230906
@@ -93,6 +94,7 @@ export class Game {
   private collisions: Collisions;
   private sinking: Sinking;
   private state: InputState = { ...IDLE };
+  private exitShown = false;
   private steps = 0;
   private street = { name: '', timer: 0 };
   private intro: { t: number; last: number; from: THREE.Vector3; look: THREE.Vector3 } | null = null;
@@ -223,7 +225,7 @@ export class Game {
   private welcome() {
     this.hud.toast(
       this.input.touch
-        ? 'Welcome to Antwerp. Joystick to walk, E to get in a car.'
+        ? 'Welcome to Antwerp. Joystick to walk; walk up to a car and tap the yellow button.'
         : `Welcome to Antwerp. ${moveKeys()} to walk, ${keyLabel('use')} to get in a car.`,
       5000,
     );
@@ -283,6 +285,15 @@ export class Game {
     if (input.punch) {
       input.punch = false;
       if (!this.driving && !this.tram) this.throwPunch();
+    }
+    if (input.tap) {
+      const tap = input.tap, car = this.driving;
+      input.tap = null;
+      if (car && isEmergency(car.spec)) car.siren = !car.siren;
+      else if (!car && !this.tram) {
+        const ped = this.pedAt(tap);
+        if (ped) this.throwPunch(ped);
+      }
     }
     if (input.siren) {
       input.siren = false;
@@ -409,10 +420,29 @@ export class Game {
     this.arrested = false;
   }
 
-  private throwPunch() {
-    const p = this.player;
-    const t = this.peds.inFront(p.x, p.z, p.heading, PUNCH_SEEK, 1.2)?.body.translation();
+  private throwPunch(target = this.peds.inFront(this.player.x, this.player.z, this.player.heading, PUNCH_SEEK, 1.2)) {
+    const p = this.player, t = target?.body.translation();
     if (p.startPunch(t ? Math.atan2(t.y - p.z, t.x - p.x) : p.heading)) this.sound.swing(p.x, p.z);
+  }
+
+  private pedAt({ x, y, w, h }: NonNullable<InputState['tap']>): Ped | null {
+    const cam = this.rig.camera, feet = new THREE.Vector3(), head = new THREE.Vector3();
+    const px = (v: THREE.Vector3) => [((v.x + 1) / 2) * w, ((1 - v.y) / 2) * h];
+    let best: Ped | null = null, bestD = PUNCH_SEEK;
+    for (const ped of this.peds.peds) {
+      if (ped.state === 'down') continue;
+      const t = ped.body.translation(), d = Math.hypot(t.x - this.player.x, t.y - this.player.z);
+      if (d >= bestD) continue;
+      feet.set(t.x, 0, t.y).project(cam);
+      head.set(t.x, 1.8, t.y).project(cam);
+      if (feet.z > 1 || head.z > 1) continue; // behind the camera
+      const [ax, ay] = px(feet), [bx, by] = px(head);
+      const k = Math.max(0, Math.min(1, ((x - ax) * (bx - ax) + (y - ay) * (by - ay)) / ((bx - ax) ** 2 + (by - ay) ** 2 || 1)));
+      if (Math.hypot(x - ax - k * (bx - ax), y - ay - k * (by - ay)) > TAP_SLOP) continue;
+      best = ped;
+      bestD = d;
+    }
+    return best;
   }
 
   private landPunch() {
@@ -454,7 +484,7 @@ export class Game {
       return;
     }
     // Keep an action press until a fixed step consumes it (a frame can have zero steps on fast displays).
-    this.state = { ...s, action: s.action || this.state.action, punch: s.punch || this.state.punch, siren: s.siren || this.state.siren };
+    this.state = { ...s, action: s.action || this.state.action, punch: s.punch || this.state.punch, siren: s.siren || this.state.siren, tap: s.tap ?? this.state.tap };
     this.rig.look(s.lookX, s.lookY);
     if (s.view) this.toggleView();
   }
@@ -468,6 +498,11 @@ export class Game {
     this.setFirstPerson(!this.rig.firstPerson);
   }
 
+  private prompt(verb: string) {
+    if (this.input.touch) this.input.actionLabel = verb;
+    else this.hud.setHint(verb && keyHint(verb));
+  }
+
   render(alpha: number, dt: number) {
     if (this.entering && --this.entering.frames <= 0) this.finishEntering();
     const car = this.driving, touch = this.input.touch;
@@ -475,7 +510,8 @@ export class Game {
       const { x, z, speed } = this.rig.followVehicle(car, alpha, dt);
       this.hud.setSpeed(speed * 3.6);
       const verb = car.spec.name === 'bike' && this.boarding.dockToReturn(car) ? 'Return bike' : exitVerb(car.spec);
-      this.hud.setHint(speed < 8 ? keyHint(verb, touch) : '');
+      this.exitShown = speed < (this.exitShown ? 8 : 7);
+      this.prompt(this.exitShown ? verb : '');
       this.updateStreetName(x, z, dt);
     } else if (this.tram) {
       const tram = this.tram;
@@ -484,7 +520,7 @@ export class Game {
       this.rig.followTram(cab.x, cab.z, cab.angle, speed, dt);
       this.hud.setSpeed(speed * 3.6);
       const end = tram.s >= tram.run.len - 0.5 || tram.s <= tram.length + 0.5;
-      this.hud.setHint(speed < TRAM_EXIT_SPEED ? keyHint(end ? 'End of the line. Get out' : 'Get out', touch) : '');
+      this.prompt(speed < TRAM_EXIT_SPEED ? (end ? 'End of the line. Get out' : 'Get out') : '');
       this.updateStreetName(cab.x, cab.z, dt);
     } else {
       this.player.object.visible = !this.rig.firstPerson; // hide your own avatar in first person
@@ -494,12 +530,9 @@ export class Game {
       this.rig.update({ x, z, height: this.player.swimming ? 0.6 : 1.5, heading: this.player.heading, stride: this.player.stride, speed: 0, distance: room ? 3.2 : 4.2, sprint: this.player.sprinting, eye: this.player.swimming ? 0.5 : 1.6, room: room ?? undefined }, dt);
       this.hud.setSpeed(null);
       const door = this.doorNearby();
-      if (room) this.hud.setHint(room.atExit(this.player.x, this.player.z) ? keyHint('Leave', touch) : '');
-      else if (door) this.hud.setHint(keyHint(`Enter ${door.name}`, touch));
-      else {
-        const verb = rideVerb(this.boarding.nearestRide(), touch);
-        this.hud.setHint(verb && keyHint(verb, touch));
-      }
+      if (room) this.prompt(room.atExit(this.player.x, this.player.z) ? 'Leave' : '');
+      else if (door) this.prompt(`Enter ${door.name}`);
+      else this.prompt(rideVerb(this.boarding.nearestRide(), touch));
     }
     if (this.intro) this.playIntro(dt);
     const t = car ?? this.player;

@@ -114,7 +114,6 @@ export class Boarding {
     } else if (this.tram) {
       this.host.trams.leave(this.tram);
       this.tram = null;
-      this.input.seat = 'foot';
       this.sound.engineOff();
     }
   }
@@ -214,14 +213,12 @@ export class Boarding {
   private takeWheel(v: Vehicle, name = vehicleName(v)) {
     this.hud.setVehicle(name);
     this.driving = v;
-    this.input.seat = isEmergency(v.spec) ? 'emergency' : 'vehicle';
     v.driven = true;
     v.body.wakeUp();
     this.host.player.hide();
   }
 
   private leaveSeat(v: Vehicle) {
-    this.input.seat = 'foot';
     v.driven = false;
     v.controls = { steer: 0, throttle: 0, handbrake: true };
     if (!v.afloat) v.sink = 0;
@@ -271,10 +268,10 @@ export class Boarding {
     }
     const radio = !isBus(v.spec) && !isMotorbike(v.spec) && !isEmergency(v.spec);
     const tips: string[] = [];
-    if (isEmergency(v.spec)) tips.push(`${this.input.touch ? 'Tap Siren' : `Press ${keyLabel('siren')}`} for the lights.`);
+    if (isEmergency(v.spec)) tips.push(this.input.touch ? 'Tap the screen for the lights. Let go of the stick and hold the screen to brake.' : `Press ${keyLabel('siren')} for the lights.`);
     if (radio && !this.carTipShown) {
       this.carTipShown = true;
-      tips.push(this.input.touch ? 'Tap the station name to change the radio.' : `${keyLabel('handbrake')} is the handbrake, ${keyLabel('horn')} the horn, ${keyLabel('punch')} the next radio station.`);
+      tips.push(this.input.touch ? 'Let go of the stick and hold the screen to brake. Tap the station name to change the radio.' : `${keyLabel('handbrake')} is the handbrake, ${keyLabel('horn')} the horn, ${keyLabel('punch')} the next radio station.`);
     }
     if (tips.length) this.hud.toast(tips.join(' '), 6000);
     this.takeWheel(v);
@@ -299,11 +296,10 @@ export class Boarding {
     this.host.trams.board(t);
     this.tram = t;
     this.hud.setVehicle(`Tram ${t.run.line}`);
-    this.input.seat = 'vehicle';
     this.host.player.hide();
     this.rideAlong(t);
     this.host.rig.yaw = t.sections[0].rotation();
-    this.hud.toast(`Line ${t.run.line} to ${t.run.to}.`);
+    this.hud.toast(`Line ${t.run.line} to ${t.run.to}.${this.input.touch ? ' Let go of the stick and hold the screen to brake.' : ''}`);
     this.sound.engineOn('tram');
   }
 }
