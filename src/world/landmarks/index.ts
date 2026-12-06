@@ -5,25 +5,23 @@ import type { Textures } from '../textures';
 import { freeAfterUpload } from '../../core/instancing';
 import { footprintModel } from './footprint';
 
-const modules = import.meta.glob<Record<string, (lm: Landmark) => THREE.BufferGeometry>>('./*.ts');
+// Eager: lazy chunks only started downloading after the map arrived.
+const modules = import.meta.glob<Record<string, (lm: Landmark) => THREE.BufferGeometry>>('./*.ts', { eager: true });
 
 export type LandmarkLogo = (key: Operator) => Promise<OperatorLogo | undefined>;
 
-export async function createLandmarks(landmarks: Landmark[], textures: Textures, logo: LandmarkLogo): Promise<THREE.Group> {
+export function createLandmarks(landmarks: Landmark[], textures: Textures, logo: LandmarkLogo): THREE.Group {
   const group = new THREE.Group();
   group.name = 'landmarks';
   const material = stoneMaterial(textures);
-  const geometries = await Promise.all(
-    landmarks.map(async (lm) => {
-      try {
-        const mod = await modules[`./${lm.id}.ts`]();
-        return mod[lm.id](lm);
-      } catch (e) {
-        console.error(`landmark ${lm.id} failed, using plain blocks:`, e);
-        return footprintModel(lm).build();
-      }
-    }),
-  );
+  const geometries = landmarks.map((lm) => {
+    try {
+      return modules[`./${lm.id}.ts`][lm.id](lm);
+    } catch (e) {
+      console.error(`landmark ${lm.id} failed, using plain blocks:`, e);
+      return footprintModel(lm).build();
+    }
+  });
   landmarks.forEach((lm, i) => {
     freeAfterUpload(geometries[i]);
     const mesh = new THREE.Mesh(geometries[i], material);

@@ -95,7 +95,7 @@ export class Game {
   private state: InputState = { ...IDLE };
   private steps = 0;
   private street = { name: '', timer: 0 };
-  private intro: { t: number; from: THREE.Vector3; look: THREE.Vector3 } | null = null;
+  private intro: { t: number; last: number; from: THREE.Vector3; look: THREE.Vector3 } | null = null;
   multiplayer: Multiplayer | null = null;
   readonly wanted = new Wanted();
   private arrested = false;
@@ -173,7 +173,7 @@ export class Game {
     const station = city.landmarks.find((l) => l.id === 'centraal');
     if (station && start.intro) {
       const look = new THREE.Vector3(station.x + Math.cos(station.angle) * 95, 42, station.z + Math.sin(station.angle) * 95);
-      this.intro = { t: 0, from: new THREE.Vector3(start.x + 8, 32, start.z - 85), look };
+      this.intro = { t: 0, last: 0, from: new THREE.Vector3(start.x + 8, 32, start.z - 85), look };
     }
     if (!this.intro) this.welcome();
   }
@@ -544,8 +544,11 @@ export class Game {
     const intro = this.intro!;
     const s = this.state;
     const busy = s.steer || s.throttle || s.lookX || s.lookY || s.action;
-    intro.t += dt * (busy ? 3 : 1);
-    const k = THREE.MathUtils.smoothstep(intro.t, 1.6, 4.4);
+    // Wall clock: the capped dt stretched the fly-in on slow phones.
+    const now = performance.now() / 1000;
+    if (dt > 0 && intro.last > 0) intro.t += Math.min(now - intro.last, 0.25) * (busy ? 3 : 1);
+    intro.last = now;
+    const k = THREE.MathUtils.smoothstep(intro.t, 0.5, 3.3); // starts as the title card finishes fading
     const camera = this.rig.camera;
     camera.position.lerpVectors(intro.from, camera.position, k);
     camera.lookAt(new THREE.Vector3().lerpVectors(intro.look, this.rig.target, k));

@@ -73,18 +73,24 @@ renderer.toneMapping = THREE.ACESFilmicToneMapping;
 renderer.toneMappingExposure = 0.9;
 renderer.shadowMap.enabled = quality.shadows;
 renderer.shadowMap.type = THREE.PCFShadowMap;
-// Scenery frees its CPU copy (freeAfterUpload), so a lost context can't be restored; no auto-reload, it could loop.
-canvas.addEventListener('webglcontextlost', () => {
+/** No auto-reload: it could loop. */
+let halted = false;
+function halt(message: string) {
   renderer.setAnimationLoop(null);
+  if (halted) return;
+  halted = true;
+  document.querySelector<HTMLDialogElement>('dialog[open]')?.close(); // a modal sits above any z-index
   const note = document.createElement('div');
-  note.textContent = 'The graphics were reset. Tap to reload.';
+  note.textContent = message;
   Object.assign(note.style, {
-    position: 'fixed', inset: '0', zIndex: '20', display: 'grid', placeItems: 'center', visibility: 'visible',
-    background: 'rgb(15 17 22 / 0.85)', font: '600 18px system-ui, sans-serif', cursor: 'pointer',
+    position: 'fixed', inset: '0', zIndex: '20', display: 'grid', placeContent: 'center', padding: '24px', visibility: 'visible',
+    background: 'rgb(15 17 22 / 0.85)', font: '600 18px system-ui, sans-serif', textAlign: 'center', whiteSpace: 'pre-line', cursor: 'pointer',
   });
   note.addEventListener('click', () => location.reload());
   document.body.append(note);
-}, { once: true });
+}
+// Scenery frees its CPU copy (freeAfterUpload), so a lost context can't be restored.
+canvas.addEventListener('webglcontextlost', () => halt('The graphics were reset. Tap to reload.'), { once: true });
 
 const scene = new THREE.Scene();
 const camera = new THREE.PerspectiveCamera(60, 1, 0.3, quality.drawDistance);
@@ -126,51 +132,64 @@ resize();
 onLoadProgress((f) => title.progress(f * 0.8));
 const json = <T>(url: string) => fetch(url).then((r) => (r.ok ? (r.json() as Promise<T>) : Promise.reject(new Error(`${url}: HTTP ${r.status}`))));
 const t0 = performance.now();
-const [city, graph, textures, crowd, aerial] = await Promise.all([
+const map = Promise.all([
   track(json<CityData>(asset('/map/city.json')), 14),
   track(json<GraphData>(asset('/map/graph.json')), 4),
   loadTextures(renderer, quality.textureSize, quality.anisotropy),
+]);
+// The city builds without these: they finish last on a slow link.
+const late = Promise.all([
   Crowd.load(quality.peds + 24, quality.level === 'high' ? Infinity : 4),
-  params.has('flat') ? Promise.resolve(null) : track(new THREE.TextureLoader().loadAsync(asset(quality.aerial)).catch(() => null), quality.level === 'high' ? 9 : 2),
-]).catch((e: unknown) => {
-  title.fail("Couldn't load Antwerp. Check your connection and try again.");
-  throw e;
-});
-if (aerial) {
-  aerial.colorSpace = THREE.NoColorSpace; // linearised in the ground shader
-  aerial.anisotropy = quality.anisotropy;
-  aerial.wrapS = aerial.wrapT = THREE.ClampToEdgeWrapping;
-}
+  params.has('flat') ? Promise.resolve(null) : track(new THREE.TextureLoader().loadAsync(asset(quality.aerial)).catch(() => null), quality.level === 'high' ? 89 : 13),
+]);
+for (const load of [map, late]) load.catch(() => title.fail("Couldn't load Antwerp. Check your connection and try again."));
+const [city, graph, textures] = await map;
 if (aoModule) {
   composer = (await aoModule).createAoComposer(renderer, scene, camera);
   resize();
 }
-const t1 = performance.now();
-clearTramTracks(city, graph.trams);
-const ground = createGround(city, textures, aerial);
-const signals = new TrafficSignals(city.props.signals, graph.drive, PROP_VIEW.signal * quality.detailView);
-const props = createProps(city, quality.detailView, environment.night, signals);
-const facadeDetail = createFacadeDetail(city.buildings, quality.detailView);
-const signs = new Signs(city, renderer, 200 * quality.detailView, environment.night);
-const bikes = new Bikes(city, crowd, 130 * quality.detailView);
-scene.add(bikes.group);
-title.progress(0.85);
-const landmarks = await createLandmarks(city.landmarks, textures, (key) => operatorLogo(city, key));
-operatorLogo(city, 'delijn').then((logo) => logo && showOperatorLogo(logo));
-// Full detail covers the shadow box's corners.
-const trees = createTrees(city.trees, Math.max(240 * quality.detailView, quality.shadowRange * 1.5));
-const scenery = [
-  createMarkings(graph.drive, city.crossings ?? []), ground.group, props.group, facadeDetail.group, signs.group, createBuildings(city.buildings, textures, environment.night, chainFronts(city)),
-  trees.group, landmarks, signals.group,
-];
-scene.add(...scenery);
-for (const root of scenery) {
+const freeze = (root: THREE.Object3D) => {
   root.traverse((o) => {
     o.updateMatrix();
     o.matrixAutoUpdate = false;
   });
   root.updateMatrixWorld(true);
+};
+clearTramTracks(city, graph.trams);
+const signals = new TrafficSignals(city.props.signals, graph.drive, PROP_VIEW.signal * quality.detailView);
+const props = createProps(city, quality.detailView, environment.night, signals);
+const facadeDetail = createFacadeDetail(city.buildings, quality.detailView);
+const signs = new Signs(city, renderer, 200 * quality.detailView, environment.night);
+const landmarks = createLandmarks(city.landmarks, textures, (key) => operatorLogo(city, key));
+operatorLogo(city, 'delijn').then((logo) => logo && showOperatorLogo(logo));
+// Full detail covers the shadow box's corners.
+const trees = createTrees(city.trees, Math.max(240 * quality.detailView, quality.shadowRange * 1.5));
+const scenery = [
+  createMarkings(graph.drive, city.crossings ?? []), props.group, facadeDetail.group, signs.group, createBuildings(city.buildings, textures, environment.night, chainFronts(city)),
+  trees.group, landmarks, signals.group,
+];
+scene.add(...scenery);
+scenery.forEach(freeze);
+// Compile for where the game draws (AO: a render target, another variant), starting while the rest loads.
+const warmTarget = composer ? new THREE.WebGLRenderTarget(4, 4) : null;
+renderer.setRenderTarget(warmTarget);
+if (!params.has('fly')) renderer.compile(scene, camera);
+renderer.setRenderTarget(null);
+
+const [crowd, aerial] = await late;
+const t1 = performance.now();
+if (aerial) {
+  aerial.colorSpace = THREE.NoColorSpace; // linearised in the ground shader
+  aerial.anisotropy = quality.anisotropy;
+  aerial.wrapS = aerial.wrapT = THREE.ClampToEdgeWrapping;
 }
+const ground = createGround(city, textures, aerial);
+scene.add(ground.group);
+freeze(ground.group);
+scenery.push(ground.group);
+const bikes = new Bikes(city, crowd, 130 * quality.detailView);
+scene.add(bikes.group);
+title.progress(0.85);
 
 const updateScenery = (dt: number, time: number) => {
   ground.update(time / 1000);
@@ -245,9 +264,11 @@ if (params.has('fly')) {
     timing.render += performance.now() - s1;
   };
 }
-// Compile shaders behind the loading screen, else play starts with a stutter.
+// Compile the rest behind the loading screen, else play starts with a stutter.
 title.progress(0.95);
+renderer.setRenderTarget(warmTarget);
 if (!params.has('fly')) await renderer.compileAsync(scene, camera);
+renderer.setRenderTarget(null);
 // Draw scenery once unculled so every chunk uploads now and frees its CPU copy.
 {
   const unculled: THREE.Object3D[] = [];
@@ -259,29 +280,21 @@ if (!params.has('fly')) await renderer.compileAsync(scene, camera);
       }
     });
   }
-  const target = new THREE.WebGLRenderTarget(4, 4);
-  renderer.setRenderTarget(target);
-  renderer.render(scene, camera);
-  renderer.setRenderTarget(null);
-  target.dispose();
+  draw();
   for (const o of unculled) o.frustumCulled = true;
 }
 const t2 = performance.now();
 loading.remove();
 title.ready();
 removeEventListener('error', failLoad);
-// Room shaders compile after loading; with AO the scene draws into a target, a different program variant.
 if (rooms) {
-  const target = composer ? new THREE.WebGLRenderTarget(1, 1) : null;
-  renderer.setRenderTarget(target);
-  void renderer.compileAsync(rooms, camera, scene).then(() => target?.dispose());
+  renderer.setRenderTarget(warmTarget);
+  void renderer.compileAsync(rooms, camera, scene).then(() => warmTarget?.dispose());
   renderer.setRenderTarget(null);
-}
-console.info(`city: fetch ${(t1 - t0).toFixed(0)} ms, build ${(t2 - t1).toFixed(0)} ms, ${city.buildings.length} buildings`);
+} else warmTarget?.dispose();
+console.info(`city: fetch ${(t1 - t0).toFixed(0)} ms, build ${(t2 - t1).toFixed(0)} ms, ${city.buildings.length} buildings, ${renderer.info.programs?.length} programs`);
 
-const timer = new THREE.Timer();
-timer.connect(document);
-let frames = 0, fpsTime = 0;
+let frames = 0, fpsTime = 0, lastFrame = performance.now(), failedFrames = 0;
 renderer.info.autoReset = false;
 const minPixelRatio = maxPixelRatio * 0.6;
 let adaptFrames = 0, adaptTime = 0, slowSeconds = 0, fastSeconds = 0;
@@ -306,11 +319,18 @@ function adaptResolution(dt: number) {
   }
 }
 
-renderer.setAnimationLoop((time) => {
+if (!halted) renderer.setAnimationLoop((time) => {
   renderer.info.reset();
-  timer.update(time);
-  const dt = Math.min(timer.getDelta(), 0.1);
-  update(dt, time);
+  // Not THREE.Timer: its dt sticks at 0 or goes negative around tab switches.
+  const dt = Math.min(Math.max(time - lastFrame, 0) / 1000, 0.1);
+  lastFrame = time;
+  try {
+    update(dt, time);
+    failedFrames = 0;
+  } catch (e) {
+    if (++failedFrames >= 30) halt(`Something went wrong. Tap to reload.\n\n${e}`);
+    throw e;
+  }
   adaptResolution(dt);
 
   if (!showStats) return;
