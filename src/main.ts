@@ -85,10 +85,16 @@ function halt(message: string) {
   Object.assign(note.style, {
     position: 'fixed', inset: '0', zIndex: '20', display: 'grid', placeContent: 'center', padding: '24px', visibility: 'visible',
     background: 'rgb(15 17 22 / 0.85)', font: '600 18px system-ui, sans-serif', textAlign: 'center', whiteSpace: 'pre-line', cursor: 'pointer',
+    overflowWrap: 'anywhere',
   });
   note.addEventListener('click', () => location.reload());
   document.body.append(note);
 }
+// Once Rapier panics, every later call fails with "recursive use of an object", so report the first error.
+let firstError: unknown;
+addEventListener('error', (e) => (firstError ??= e.error));
+const describe = (e: unknown) =>
+  [String(e), ...String((e as Error | null)?.stack ?? '').split('\n').filter((l) => /:\d+:\d+/.test(l)).slice(0, 6)].join('\n').replaceAll(location.origin, '');
 // Scenery frees its CPU copy (freeAfterUpload), so a lost context can't be restored.
 canvas.addEventListener('webglcontextlost', () => halt('The graphics were reset. Tap to reload.'), { once: true });
 
@@ -328,7 +334,7 @@ if (!halted) renderer.setAnimationLoop((time) => {
     update(dt, time);
     failedFrames = 0;
   } catch (e) {
-    if (++failedFrames >= 30) halt(`Something went wrong. Tap to reload.\n\n${e}`);
+    if (++failedFrames >= 30) halt(`Something went wrong. Tap to reload.\n\n${describe(firstError ?? e)}`);
     throw e;
   }
   adaptResolution(dt);
