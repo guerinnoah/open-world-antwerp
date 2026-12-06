@@ -3,6 +3,7 @@ import { mergeGeometries } from 'three/addons/utils/BufferGeometryUtils.js';
 import { box, coloured, stableRandom } from '../core/util';
 import type { CityData } from './cityData';
 import { OLD_TOWN_RADIUS } from './roofs';
+import type { TrafficSignals } from './signals';
 
 const CHUNK = 500;
 
@@ -24,7 +25,8 @@ const MODELS = {
   ]),
   signal: () => mergeGeometries([ // lenses face -x, towards oncoming traffic
     cyl(0.07, 0.06, 3.2, 0, 0x5b5f63), box(0.24, 0.9, 0.3, 0, 2.3, 0, 0x1c1d1f),
-    box(0.02, 0.16, 0.16, -0.13, 2.95, 0, 0xd8251f), box(0.02, 0.16, 0.16, -0.13, 2.67, 0, 0x6a4f12), box(0.02, 0.16, 0.16, -0.13, 2.39, 0, 0x184a26),
+    // unlit lenses; signals.ts draws the lit one in front
+    box(0.02, 0.16, 0.16, -0.13, 2.95, 0, 0x4a1512), box(0.02, 0.16, 0.16, -0.13, 2.67, 0, 0x4a3a12), box(0.02, 0.16, 0.16, -0.13, 2.39, 0, 0x163a20),
   ]),
   terrace: () => mergeGeometries([ // ~200 triangles: there are a thousand
     cyl(0.36, 0.36, 0.03, 0.74, 0x2a2a2a, 10), cyl(0.03, 0.03, 0.74, 0, 0x2a2a2a, 5), cyl(0.22, 0.2, 0.03, 0, 0x2a2a2a, 6),
@@ -75,7 +77,7 @@ const HIT = {
   velo: { blocksPeople: false, tall: false, metal: true, keep: 0.92 },
   terminal: { blocksPeople: false, tall: true, metal: true, keep: 0.9 },
 } satisfies Record<string, Hit>;
-const VIEW: Record<Kind, number> = {
+export const VIEW: Record<Kind, number> = {
   lamp: 400, lantern: 300, bench: 180, bollard: 150, signal: 300, terrace: 150, parasol: 260, veloDock: 100, veloTerminal: 160,
 };
 const chunkOf = (kind: Kind) => (kind.startsWith('velo') ? 150 : CHUNK);
@@ -88,7 +90,7 @@ export interface Props {
   loose(part: PropRef): THREE.InstancedMesh;
 }
 
-export function createProps(city: CityData, viewScale = 1, night = 0): Props {
+export function createProps(city: CityData, viewScale = 1, night = 0, lights?: TrafficSignals): Props {
   const items: Record<Kind, Item[]> = {
     lamp: [], lantern: [], bench: [], bollard: [], signal: [], terrace: [], parasol: [], veloDock: [], veloTerminal: [],
   };
@@ -167,18 +169,11 @@ export function createProps(city: CityData, viewScale = 1, night = 0): Props {
       chunks.push({ mesh, x: cx, z: cz, view: VIEW[kind] * viewScale + size * 0.7 });
     }
   }
-  if (night > 0.05) {
-    const heads = [...items.lamp.map((it) => [it[0], it[1], 7.4] as const), ...items.lantern.map((it) => [it[0], it[1], 3.9] as const)];
-    const glow = new THREE.InstancedMesh(
-      new THREE.SphereGeometry(0.4, 8, 6),
-      new THREE.MeshBasicMaterial({ color: new THREE.Color(0xffc48a).multiplyScalar(0.6 + 1.3 * night), transparent: true, blending: THREE.AdditiveBlending, depthWrite: false }),
-      heads.length,
-    );
-    heads.forEach(([x, z, y], i) => glow.setMatrixAt(i, matrix.makeTranslation(x, y, z)));
-    glow.computeBoundingSphere();
-    glow.name = 'lampGlow';
-    group.add(glow);
-  }
+  const glow = night > 0.05 ? lampGlow(
+    [...items.lamp.map((it) => [it[0], it[1], 7.4] as const), ...items.lantern.map((it) => [it[0], it[1], 3.9] as const)],
+    new THREE.Color(0xffc48a).multiplyScalar(0.6 + 1.3 * night),
+  ) : null;
+  if (glow) group.add(glow.group);
 
   const hidden = new THREE.Matrix4().makeScale(0, 0, 0);
   return {
@@ -192,6 +187,8 @@ export function createProps(city: CityData, viewScale = 1, night = 0): Props {
         const { mesh, index } = slots[kind][i];
         mesh.setMatrixAt(index, broken ? hidden : pose(items[kind][i]));
         mesh.instanceMatrix.needsUpdate = true;
+        if (kind === 'signal') lights?.knock(i, broken);
+        if (kind === 'lamp' || kind === 'lantern') glow?.setLit(kind === 'lamp' ? i : items.lamp.length + i, !broken);
       }
     },
     loose({ kind, i }) {
@@ -201,6 +198,50 @@ export function createProps(city: CityData, viewScale = 1, night = 0): Props {
       mesh.position.set(x, 0, z);
       mesh.rotation.y = -angle;
       return mesh;
+    },
+  };
+}
+
+const GLOW_NEAR = 60; // m; beyond, glows are point sprites
+
+function lampGlow(heads: (readonly [number, number, number])[], color: THREE.Color) {
+  const blend = { color, transparent: true, blending: THREE.AdditiveBlending, depthWrite: false };
+  const near = GLOW_NEAR.toFixed(1), matrix = new THREE.Matrix4();
+  const at = (h: number) => matrix.makeTranslation(heads[h][0], heads[h][2], heads[h][1]);
+  const spheres = new THREE.InstancedMesh(new THREE.SphereGeometry(0.4, 8, 6), new THREE.MeshBasicMaterial(blend), heads.length);
+  heads.forEach((_, h) => spheres.setMatrixAt(h, at(h)));
+  spheres.material.onBeforeCompile = (shader) => {
+    shader.vertexShader = shader.vertexShader.replace('#include <begin_vertex>',
+      `#include <begin_vertex>\ntransformed *= step(distance(instanceMatrix[3].xz, cameraPosition.xz), ${near});`);
+  };
+  const dots = new THREE.PointsMaterial({ ...blend, size: 0.8 });
+  // Sphere-sized and at the sphere's front, so the lamp head can't cut through.
+  dots.onBeforeCompile = (shader) => {
+    shader.vertexShader = shader.vertexShader
+      .replace('#include <common>', '#include <common>\nattribute float lit;\nvarying float vCover;')
+      .replace('#include <fog_vertex>', `#include <fog_vertex>
+gl_PointSize *= projectionMatrix[1][1];
+vCover = min(gl_PointSize * gl_PointSize, 1.0);
+gl_Position = projectionMatrix * vec4(mvPosition.xyz * (1.0 - 0.4 / length(mvPosition.xyz)), 1.0);
+if (lit < 0.5 || distance(position.xz, cameraPosition.xz) < ${near}) gl_Position = vec4(0.0, 0.0, 2.0, 1.0);`);
+    shader.fragmentShader = shader.fragmentShader
+      .replace('#include <common>', '#include <common>\nvarying float vCover;')
+      .replace('#include <clipping_planes_fragment>', 'if (length(gl_PointCoord - 0.5) > 0.5) discard;\n#include <clipping_planes_fragment>')
+      .replace('#include <premultiplied_alpha_fragment>', 'gl_FragColor.rgb *= vCover;\n#include <premultiplied_alpha_fragment>');
+  };
+  const lit = new THREE.BufferAttribute(new Float32Array(heads.length).fill(1), 1);
+  const points = new THREE.Points(new THREE.BufferGeometry()
+    .setAttribute('position', new THREE.Float32BufferAttribute(heads.flatMap(([x, z, y]) => [x, y, z]), 3))
+    .setAttribute('lit', lit), dots);
+  const group = new THREE.Group().add(spheres, points);
+  group.name = 'lampGlow';
+  return {
+    group,
+    setLit(h: number, on: boolean) {
+      spheres.setMatrixAt(h, on ? at(h) : matrix.makeScale(0, 0, 0));
+      spheres.instanceMatrix.needsUpdate = true;
+      lit.setX(h, on ? 1 : 0);
+      lit.needsUpdate = true;
     },
   };
 }
