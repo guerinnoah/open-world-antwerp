@@ -33,6 +33,19 @@ export class Physics {
     // no soft bodies: skip Rapier 0.21's per-step collider re-sync (~3 ms)
     this.world.mapNewSoftBodies = () => {};
     this.world.colliders.unmapRemovedColliders = () => {};
+    // Rapier swallows callback errors, and a Rapier call failing inside one locks the world: report them.
+    const reported = <A extends unknown[], R>(f: (...a: A) => R) => (...a: A) => {
+      try {
+        return f(...a);
+      } catch (e) {
+        reportError(e);
+        throw e;
+      }
+    };
+    const query = this.world.intersectionsWithShape.bind(this.world);
+    this.world.intersectionsWithShape = (pos, rot, shape, callback, ...rest) => query(pos, rot, shape, reported(callback), ...rest);
+    const active = this.world.forEachActiveRigidBody.bind(this.world);
+    this.world.forEachActiveRigidBody = (f) => active(reported(f));
   }
 
   step() {
