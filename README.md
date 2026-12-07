@@ -35,6 +35,16 @@ Then open http://localhost:5173. WASD to move, E to get in or out. Esc lists eve
 - [Multiplayer](docs/multiplayer.md)
 - [Development](docs/development.md)
 
+## Contributing
+
+Work on a branch and open a pull request; CI runs `pnpm test` and `pnpm build` on it. Keep each PR to one change
+with a one-line conventional commit subject (`feat:`, `fix:`, `perf:`). A few rules for what goes in:
+
+- Local detail comes from real open data, not invented landmarks or Antwerp novelty jokes
+- No weapons, and no references to other games
+- Logos only from public-domain sources, listed in `public/map/logos.html`
+- Docs stay short: update the relevant page in `docs/` rather than adding new ones
+
 ## Credits
 
 - Map data © [OpenStreetMap](https://www.openstreetmap.org/copyright) contributors ([ODbL](https://opendatacommons.org/licenses/odbl/))
