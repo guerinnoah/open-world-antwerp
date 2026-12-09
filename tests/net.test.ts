@@ -12,7 +12,7 @@ import {
 import { DELAY, Timeline } from '../src/net/timeline';
 
 const state = (over: Partial<PlayerState> = {}): PlayerState => ({
-  time: 1000, mode: 0, x: 0, z: 0, angle: 0, vx: 0, vz: 0, spin: 0, kind: -1, colour: 0, steer: 0, throttle: 0, sink: 0, flags: 0, ...over,
+  time: 1000, mode: 0, x: 0, z: 0, angle: 0, vx: 0, vz: 0, spin: 0, kind: -1, colour: 0, steer: 0, throttle: 0, sink: 0, flags: 0, jumpHeight: 0, ...over,
 });
 
 describe('player names', () => {
@@ -65,7 +65,12 @@ describe('protocol', () => {
     expect(decodeState(good.map((v, i) => (i === 2 ? 1e9 : v)))).toBeNull();
     expect(decodeState(good.map((v, i) => (i === 1 ? 1 : v)))).toBeNull();
     expect(decodeState(good.map((v, i) => (i === 9 ? -1 : v)))).toBeNull();
-    expect(decodeState({ length: 14 })).toBeNull();
+    expect(decodeState({ length: good.length })).toBeNull();
+  });
+
+  it('carries jump height only on foot', () => {
+    expect(decodeState(encodeState(state({ jumpHeight: 0.456 })))?.jumpHeight).toBe(0.46);
+    expect(decodeState(encodeState(state({ mode: 1, kind: 3, jumpHeight: 0.5 })))?.jumpHeight).toBe(0);
   });
 
   it('cleans chat messages', () => {
@@ -112,7 +117,7 @@ describe('protocol', () => {
 
 describe('local state', () => {
   const flags = (host: object) => (Multiplayer.prototype as unknown as { localState(this: { host: object }, time: number): { flags: number } }).localState.call({ host }, 0).flags;
-  const player = { x: 0, z: 0, heading: 0, sink: 0, down: 0, body: { linvel: () => ({ x: 0, y: 0 }) } };
+  const player = { x: 0, z: 0, heading: 0, sink: 0, down: 0, jumpHeight: 0, body: { linvel: () => ({ x: 0, y: 0 }) } };
 
   it('hides players indoors and in trams, not in first person', () => {
     expect(flags({ driving: null, tram: null, player, indoors: false, honking: false }) & FLAG.INDOORS).toBe(0);
@@ -135,6 +140,24 @@ describe('timeline', () => {
     t.sample(1150 + offset + DELAY, out);
     expect(out.x).toBeCloseTo(1.5, 5);
     expect(out.vx).toBeCloseTo(10, 5);
+  });
+
+  it('interpolates jump height between two snapshots', () => {
+    const t = filled([state({ time: 1000, jumpHeight: 0.2 }), state({ time: 1100, jumpHeight: 0.6 })]);
+    const out = state();
+    t.sample(1050 + offset + DELAY, out);
+    expect(out.jumpHeight).toBeCloseTo(0.4);
+  });
+
+  it('grounds a peer when an airborne snapshot goes stale', () => {
+    const airborne = [state({ time: 1000, jumpHeight: 0.6 })];
+    for (const t of [filled(airborne), filled([...airborne, state({ time: 2000 })])]) {
+      const out = state();
+      t.sample(1100 + offset + DELAY, out);
+      expect(out.jumpHeight).toBe(0.6);
+      t.sample(1500 + offset + DELAY, out);
+      expect(out.jumpHeight).toBe(0);
+    }
   });
 
   it('follows the curve through velocities rather than cutting the corner', () => {

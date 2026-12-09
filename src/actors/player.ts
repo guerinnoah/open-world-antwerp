@@ -11,6 +11,9 @@ const SPRINT_SECONDS = 6; // s of sprint on full stamina
 const RECOVER_SECONDS = 12;
 const RECOVER_THRESHOLD = 0.3; // once spent, refill to this before sprinting again
 const RADIUS = 0.35;
+const JUMP_HEIGHT = 0.65;
+const JUMP_SECONDS = 0.6;
+export const JUMP_RUN_PHASE = 0.25;
 const SWIM = 1.2;
 const SWIM_SPRINT = 2;
 const TREAD_DEPTH = 1.3;
@@ -40,7 +43,7 @@ export const PLAYER_LOOK = 'Male_Adult_08';
 export class Player {
   readonly body: RAPIER.RigidBody;
   readonly object = new THREE.Group(); // not drawn: the crowd draws the avatar at its transform
-  prev: { x: number; z: number };
+  prev: { x: number; z: number; jumpHeight: number };
   heading = 0; // Rapier angle: forward = (cos, sin)
   down = 0;
   swimming = false;
@@ -55,10 +58,11 @@ export class Player {
   private aim = 0;
   private lean = 0;
   private unhurt = 0;
+  private jumpTime = 0;
 
   constructor(world: RAPIER.World, x: number, z: number) {
     this.body = personBody(world, x, z, RADIUS, 80, 0);
-    this.prev = { x, z };
+    this.prev = { x, z, jumpHeight: 0 };
   }
 
   get x() {
@@ -76,13 +80,23 @@ export class Player {
     return Math.min(1, Math.hypot(v.x, v.y) / RUN);
   }
 
+  get jumpHeight() {
+    const t = this.jumpTime / JUMP_SECONDS;
+    return this.down > 0 ? 0 : 4 * JUMP_HEIGHT * t * (1 - t);
+  }
+
+  jumpHeightAt(alpha: number) {
+    return this.down > 0 ? 0 : this.prev.jumpHeight + (this.jumpHeight - this.prev.jumpHeight) * alpha;
+  }
+
   savePrev() {
     this.prev.x = this.x;
     this.prev.z = this.z;
+    this.prev.jumpHeight = this.jumpHeight;
   }
 
   startPunch(aim: number): boolean {
-    if (this.punch > 0 || this.down > 0 || this.swimming) return false;
+    if (this.punch > 0 || this.down > 0 || this.swimming || this.jumpTime > 0) return false;
     this.punch = PUNCH_TIME;
     this.aim = aim;
     return true;
@@ -118,7 +132,12 @@ export class Player {
     return on;
   }
 
-  step(forward: number, right: number, sprint: boolean, cameraYaw: number, dt: number) {
+  step(forward: number, right: number, sprint: boolean, cameraYaw: number, dt: number, jump = false) {
+    if (this.down > 0 || this.swimming) this.jumpTime = 0;
+    else if (this.jumpTime > 0 || (jump && this.punch === 0 && this.health > 0)) {
+      const elapsed = this.jumpTime + dt;
+      this.jumpTime = elapsed < JUMP_SECONDS ? elapsed : 0;
+    }
     if (this.down > 0) {
       this.down -= dt;
       forward = right = this.punch = 0;
@@ -156,8 +175,9 @@ export class Player {
     this.body.setEnabled(true);
     this.heading = heading;
     this.down = this.sink = this.lean = this.punch = 0;
+    this.jumpTime = 0;
     this.swimming = false;
-    this.prev = { x, z };
+    this.prev = { x, z, jumpHeight: 0 };
   }
 
   hide() {
@@ -169,16 +189,18 @@ export class Player {
     const z = this.prev.z + (this.z - this.prev.z) * alpha;
     const v = this.body.linvel();
     const speed = this.down > 0 ? 0 : Math.hypot(v.x, v.y);
+    const jumpHeight = this.jumpHeightAt(alpha);
     this.lean += ((this.swimming && speed > 0.8 ? 1 : 0) - this.lean) * Math.min(1, 5 * dt);
-    this.object.position.set(x, this.down > 0 ? 0.25 : -this.sink * (1 - this.lean * SWIM_RISE), z);
+    this.object.position.set(x, this.down > 0 ? 0.25 : jumpHeight - this.sink * (1 - this.lean * SWIM_RISE), z);
     this.object.rotation.y = -this.heading;
     this.object.rotation.z = this.down > 0 ? -Math.PI / 2 : -this.lean * SWIM_LEAN;
 
-    const clip = clipForSpeed(speed);
-    this.phase += phaseStep(crowd.clip(this.avatar, clip), speed, dt);
-    if (!this.object.visible) return;
+    const clip = jumpHeight > 0 ? 'run' : clipForSpeed(speed);
+    if (!jumpHeight) this.phase += phaseStep(crowd.clip(this.avatar, clip), speed, dt);
+    if (!this.object.visible) return jumpHeight;
     this.object.updateMatrix();
     if (this.punch > 0) crowd.add(this.avatar, this.object.matrix, 'punch', 1 - this.punch / PUNCH_TIME);
-    else crowd.add(this.avatar, this.object.matrix, clip, this.phase);
+    else crowd.add(this.avatar, this.object.matrix, clip, jumpHeight > 0 ? JUMP_RUN_PHASE : this.phase);
+    return jumpHeight;
   }
 }

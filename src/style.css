@@ -102,9 +102,11 @@ body.on-title > :not(#title, #game, #credits, #settings) { visibility: hidden; }
 #touch { position: fixed; inset: var(--safe-t) var(--safe-r) 0 var(--safe-l); pointer-events: none; user-select: none; -webkit-user-select: none; }
 #touch .stick { position: absolute; left: 28px; bottom: 34px; width: 130px; height: 130px; border-radius: 50%; background: rgb(255 255 255 / 0.12); border: 2px solid rgb(255 255 255 / 0.3); pointer-events: auto; touch-action: none; }
 #touch .knob { position: absolute; left: 40px; top: 40px; width: 50px; height: 50px; border-radius: 50%; background: rgb(255 255 255 / 0.55); }
-#touch .action { position: absolute; pointer-events: auto; touch-action: none; font: 700 16px system-ui, sans-serif; left: 0; right: 0; bottom: 34px; width: fit-content; margin: 0 auto; max-width: calc(100% - 400px); height: 52px; padding: 0 22px; border-radius: 26px; border: none; background: #f5c542; color: #1b1d22; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; box-shadow: 0 2px 10px rgb(0 0 0 / 0.4); }
+#touch button { position: absolute; pointer-events: auto; touch-action: none; font: 700 16px system-ui, sans-serif; height: 52px; padding: 0 22px; border-radius: 26px; border: none; box-shadow: 0 2px 10px rgb(0 0 0 / 0.4); }
+#touch .action { left: 0; right: 0; bottom: 34px; width: fit-content; margin: 0 auto; max-width: calc(100% - 400px); background: #f5c542; color: #1b1d22; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+#touch .jump { right: 28px; bottom: calc(34px + var(--safe-b)); background: rgb(20 22 28 / 0.75); color: #fff; }
 @media (orientation: portrait) { #touch .action { bottom: 190px; max-width: calc(100% - 56px); } }
-body.defeat #touch .action { display: none; }
+body.defeat #touch button { display: none; }
 
 #minimap { position: fixed; left: calc(16px + var(--safe-l)); bottom: calc(30px + var(--safe-b)); width: 170px; height: 170px; border-radius: 10px; border: 3px solid rgb(20 22 28 / 0.75); box-shadow: 0 2px 10px rgb(0 0 0 / 0.4); cursor: pointer; }
 

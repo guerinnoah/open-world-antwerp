@@ -1,5 +1,5 @@
 // Shared by game and relay. No local imports: Node runs this file directly.
-export const PROTOCOL_VERSION = 6;
+export const PROTOCOL_VERSION = 7;
 export const RELAY_PATH = '/net';
 export const CHAT_MAX = 120;
 export const CHAT_BURST = 5;
@@ -33,6 +33,7 @@ export interface PlayerState {
   throttle: number;
   sink: number; // m below the water line
   flags: number;
+  jumpHeight: number;
 }
 
 export interface PeerInfo {
@@ -64,7 +65,7 @@ export type ServerMessage =
   | { t: 'chat'; id: number; text: string }
   | { t: 'refused'; reason: 'full' | 'version' };
 
-const STATE_LENGTH = 14;
+const STATE_LENGTH = 15;
 const round = (v: number, k: number) => Math.round(v * k) / k;
 
 /** cm, cm/s and mrad; field order = wire order. */
@@ -72,13 +73,14 @@ export function encodeState(s: PlayerState): number[] {
   return [
     Math.round(s.time), s.mode, round(s.x, 100), round(s.z, 100), round(s.angle, 1000), round(s.vx, 100), round(s.vz, 100),
     round(s.spin, 100), s.kind, s.colour, round(s.steer, 100), round(s.throttle, 100), round(s.sink, 100), s.flags,
+    round(s.jumpHeight, 100),
   ];
 }
 
 export function decodeState(a: unknown): PlayerState | null {
   if (!Array.isArray(a) || a.length !== STATE_LENGTH) return null;
   for (const v of a) if (typeof v !== 'number' || !Number.isFinite(v)) return null;
-  const [time, mode, x, z, angle, vx, vz, spin, kind, colour, steer, throttle, sink, flags] = a as number[];
+  const [time, mode, x, z, angle, vx, vz, spin, kind, colour, steer, throttle, sink, flags, jumpHeight] = a as number[];
   if (mode !== 0 && mode !== 1) return null;
   if (Math.abs(x) > 1e4 || Math.abs(z) > 1e4 || Math.abs(vx) > 500 || Math.abs(vz) > 500 || Math.abs(spin) > 100) return null;
   if (!Number.isInteger(kind) || kind < -1 || kind >= VEHICLE_KINDS.length || (mode === 1) !== kind >= 0) return null;
@@ -86,6 +88,7 @@ export function decodeState(a: unknown): PlayerState | null {
   return {
     time, mode, x, z, angle, vx, vz, spin, kind, colour, flags,
     steer: Math.max(-1, Math.min(1, steer)), throttle: Math.max(-1, Math.min(1, throttle)), sink: Math.max(0, Math.min(5, sink)),
+    jumpHeight: mode === 0 ? Math.max(0, Math.min(1, jumpHeight)) : 0,
   };
 }
 

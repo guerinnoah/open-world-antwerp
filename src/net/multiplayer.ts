@@ -1,7 +1,7 @@
 import * as THREE from 'three';
 import { clipForSpeed, phaseStep, type Crowd } from '../actors/crowd';
 import { riderClip } from '../actors/motorbikes';
-import { PLAYER_LOOK, type Player } from '../actors/player';
+import { JUMP_RUN_PHASE, PLAYER_LOOK, type Player } from '../actors/player';
 import { ARTIC_SPEC, BIKE_SPEC, BUS_SPEC, SCOOTER_SPEC, VEHICLE_TYPES, Vehicle, isMotorbike, twoWheeled, type VehicleSpec } from '../actors/vehicle';
 import { keyLabel } from '../core/keys';
 import { coarsePointer } from '../core/quality';
@@ -52,7 +52,7 @@ const SNAP = 4; // m; bigger corrections teleport rather than fling
 const LABEL_RANGE = 220;
 
 const emptyState = (): PlayerState => ({
-  time: 0, mode: 0, x: 0, z: 0, angle: 0, vx: 0, vz: 0, spin: 0, kind: -1, colour: 0, steer: 0, throttle: 0, sink: 0, flags: 0,
+  time: 0, mode: 0, x: 0, z: 0, angle: 0, vx: 0, vz: 0, spin: 0, kind: -1, colour: 0, steer: 0, throttle: 0, sink: 0, flags: 0, jumpHeight: 0,
 });
 
 export function relayUrl(params: URLSearchParams): string | null {
@@ -76,7 +76,7 @@ export class Multiplayer {
   private tags = document.createElement('div');
   /** ms, performance.now() base, advanced by the fixed step. */
   private clock = 0;
-  private lastSent = { time: -Infinity, mode: -1, kind: -1, flags: -1 };
+  private lastSent = { time: -Infinity, mode: -1, kind: -1, flags: -1, airborne: false };
   private lastDriving: Vehicle | null = null;
   private status: Status = 'connecting';
   private object = new THREE.Object3D();
@@ -170,15 +170,16 @@ export class Multiplayer {
       } else {
         x = peer.prev.x + (peer.pos.x - peer.prev.x) * alpha;
         z = peer.prev.z + (peer.pos.z - peer.prev.z) * alpha;
-        height = 2.2;
         const down = (s.flags & FLAG.DOWN) !== 0;
-        o.position.set(x, down ? 0.25 : -s.sink, z);
+        const jumpHeight = down ? 0 : s.jumpHeight;
+        height = 2.2 + jumpHeight;
+        o.position.set(x, down ? 0.25 : jumpHeight - s.sink, z);
         o.rotation.set(0, -s.angle, down ? -Math.PI / 2 : 0, 'XYZ');
         o.updateMatrix();
         const speed = down ? 0 : Math.hypot(s.vx, s.vz);
-        const clip = clipForSpeed(speed);
-        peer.phase += phaseStep(this.crowd.clip(peer.avatar, clip), speed, dt);
-        this.crowd.add(peer.avatar, o.matrix, clip, peer.phase, Math.hypot(x - cam.x, z - cam.z));
+        const clip = jumpHeight > 0 ? 'run' : clipForSpeed(speed);
+        if (!jumpHeight) peer.phase += phaseStep(this.crowd.clip(peer.avatar, clip), speed, dt);
+        this.crowd.add(peer.avatar, o.matrix, clip, jumpHeight > 0 ? JUMP_RUN_PHASE : peer.phase, Math.hypot(x - cam.x, z - cam.z));
       }
       this.placeLabel(peer, x, height - s.sink, z);
     }
@@ -279,10 +280,11 @@ export class Multiplayer {
     if (!this.connection.online) return;
     const s = this.localState(time);
     const last = this.lastSent;
-    const changed = s.mode !== last.mode || s.kind !== last.kind || s.flags !== last.flags;
-    const moving = Math.hypot(s.vx, s.vz) > 0.05 || Math.abs(s.spin) > 0.05 || s.sink > 0;
+    const airborne = s.jumpHeight > 0;
+    const changed = s.mode !== last.mode || s.kind !== last.kind || s.flags !== last.flags || airborne !== last.airborne;
+    const moving = airborne || Math.hypot(s.vx, s.vz) > 0.05 || Math.abs(s.spin) > 0.05 || s.sink > 0;
     if (!changed && time - last.time < 1000 / (moving ? SEND_HZ : IDLE_HZ)) return;
-    this.lastSent = { time, mode: s.mode, kind: s.kind, flags: s.flags };
+    this.lastSent = { time, mode: s.mode, kind: s.kind, flags: s.flags, airborne };
     this.connection.send({ t: 's', s: encodeState(s) });
   }
 
@@ -293,7 +295,7 @@ export class Multiplayer {
       return {
         time, mode: 1, x: car.x, z: car.z, angle: wrapAngle(car.angle), vx: v.x, vz: v.y, spin: car.body.angvel(),
         kind: VEHICLE_KINDS.indexOf(car.spec.name), colour: car.colour, steer: car.steerSmoothed, throttle: car.controls.throttle,
-        sink: car.sink, flags: (honking ? FLAG.HORN : 0) | (car.siren ? FLAG.SIREN : 0),
+        sink: car.sink, flags: (honking ? FLAG.HORN : 0) | (car.siren ? FLAG.SIREN : 0), jumpHeight: 0,
       };
     }
     const v = player.body.linvel();
@@ -301,6 +303,7 @@ export class Multiplayer {
     return {
       time, mode: 0, x: player.x, z: player.z, angle: wrapAngle(player.heading), vx: v.x, vz: v.y, spin: 0, kind: -1, colour: 0,
       steer: 0, throttle: 0, sink: player.sink, flags: (player.down > 0 ? FLAG.DOWN : 0) | (hidden ? FLAG.INDOORS : 0),
+      jumpHeight: hidden ? 0 : player.jumpHeight,
     };
   }
 

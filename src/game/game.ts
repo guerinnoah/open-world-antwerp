@@ -51,7 +51,7 @@ export interface Start {
 
 export const CENTRAAL_START: Start = { x: 1491, z: 372, yaw: Math.PI, intro: true };
 export const GROTE_MARKT_START: Start = { x: 12, z: 2, yaw: -3.09, intro: false };
-const IDLE: InputState = { steer: 0, throttle: 0, handbrake: false, sprint: false, lookX: 0, lookY: 0, action: false, horn: false, punch: false, siren: false, view: false, tap: null };
+const IDLE: InputState = { steer: 0, throttle: 0, handbrake: false, jump: false, sprint: false, lookX: 0, lookY: 0, action: false, horn: false, punch: false, siren: false, view: false, tap: null };
 const PUNCH_SEEK = 2.2; // m, centre to centre
 const PUNCH_REACH = 1.4; // m
 const TAP_SLOP = 30; // px
@@ -264,6 +264,8 @@ export class Game {
 
   fixedUpdate(dt: number) {
     const input = this.state;
+    const jump = input.jump && !this.driving && !this.tram;
+    input.jump = false;
     for (const v of this.vehicles) v.savePrev();
     this.player.savePrev();
     this.peds.savePrev();
@@ -307,7 +309,7 @@ export class Game {
     } else if (this.tram) {
       this.player.exert(false, dt);
       this.tram.controls = { throttle: input.throttle, brake: input.handbrake };
-    } else this.player.step(input.throttle, input.steer, input.sprint, this.rig.yaw, dt);
+    } else this.player.step(input.throttle, input.steer, input.sprint, this.rig.yaw, dt, jump && !this.entering);
     if (this.player.landed) this.landPunch();
 
     const focus = this.focus;
@@ -484,7 +486,10 @@ export class Game {
       return;
     }
     // Keep an action press until a fixed step consumes it (a frame can have zero steps on fast displays).
-    this.state = { ...s, action: s.action || this.state.action, punch: s.punch || this.state.punch, siren: s.siren || this.state.siren, tap: s.tap ?? this.state.tap };
+    this.state = {
+      ...s, action: s.action || this.state.action, jump: s.jump || this.state.jump,
+      punch: s.punch || this.state.punch, siren: s.siren || this.state.siren, tap: s.tap ?? this.state.tap,
+    };
     this.rig.look(s.lookX, s.lookY);
     if (s.view) this.toggleView();
   }
@@ -506,6 +511,8 @@ export class Game {
   render(alpha: number, dt: number) {
     if (this.entering && --this.entering.frames <= 0) this.finishEntering();
     const car = this.driving, touch = this.input.touch;
+    if (touch) this.input.jumpAvailable = !car && !this.tram && !this.overlayOpen
+      && !this.player.swimming && this.player.down <= 0 && this.defeat <= 0;
     if (car) {
       const { x, z, speed } = this.rig.followVehicle(car, alpha, dt);
       this.hud.setSpeed(speed * 3.6);
@@ -524,10 +531,10 @@ export class Game {
       this.updateStreetName(cab.x, cab.z, dt);
     } else {
       this.player.object.visible = !this.rig.firstPerson; // hide your own avatar in first person
-      this.player.render(alpha, dt, this.crowd);
-      const x = this.player.object.position.x, z = this.player.object.position.z;
+      const jumpHeight = this.player.render(alpha, dt, this.crowd);
+      const { x, z } = this.player.object.position;
       const room = this.interiors.inside ? this.interiors : null;
-      this.rig.update({ x, z, height: this.player.swimming ? 0.6 : 1.5, heading: this.player.heading, stride: this.player.stride, speed: 0, distance: room ? 3.2 : 4.2, sprint: this.player.sprinting, eye: this.player.swimming ? 0.5 : 1.6, room: room ?? undefined }, dt);
+      this.rig.update({ x, z, height: this.player.swimming ? 0.6 : 1.5 + jumpHeight, heading: this.player.heading, stride: this.player.stride, speed: 0, distance: room ? 3.2 : 4.2, sprint: this.player.sprinting, eye: this.player.swimming ? 0.5 : 1.6 + jumpHeight, room: room ?? undefined }, dt);
       this.hud.setSpeed(null);
       const door = this.doorNearby();
       if (room) this.prompt(room.atExit(this.player.x, this.player.z) ? 'Leave' : '');

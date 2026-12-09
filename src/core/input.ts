@@ -6,6 +6,7 @@ export interface InputState {
   steer: number;
   throttle: number;
   handbrake: boolean;
+  jump: boolean;
   sprint: boolean;
   lookX: number;
   lookY: number;
@@ -29,15 +30,18 @@ export class Input {
   readonly touch = coarsePointer();
   private keys = new Set<string>();
   private actionQueued = false;
+  private jumpQueued = false;
   private punchQueued = false;
   private sirenQueued = false;
   private viewQueued = false;
   private tapQueued: InputState['tap'] = null;
   private actionButton: HTMLButtonElement | null = null;
+  private jumpButton: HTMLButtonElement | null = null;
   private look = { x: 0, y: 0 };
   private drag: { id: number; x: number; y: number; x0: number; y0: number; moved: number; t0: number; ts: number; touch: boolean } | null = null;
   private stick: { id: number | null; x: number; y: number; cx: number; cy: number } = { id: null, x: 0, y: 0, cx: 0, cy: 0 };
   private padActionHeld = false;
+  private padJumpHeld = false;
   private padPunchHeld = false;
   private padSirenHeld = false;
   private padViewHeld = false;
@@ -46,6 +50,7 @@ export class Input {
     addEventListener('keydown', (e) => {
       if (e.repeat) return;
       this.keys.add(e.code);
+      if (pressed('handbrake', e.code)) this.jumpQueued = true;
       if (pressed('use', e.code)) this.actionQueued = true;
       if (pressed('punch', e.code)) this.punchQueued = true;
       if (pressed('siren', e.code)) this.sirenQueued = true;
@@ -55,6 +60,7 @@ export class Input {
     addEventListener('keyup', (e) => this.keys.delete(e.code));
     addEventListener('blur', () => {
       this.keys.clear();
+      this.jumpQueued = false;
       this.drag = null;
     });
 
@@ -101,6 +107,7 @@ export class Input {
     let steer = (k('right') ? 1 : 0) - (k('left') ? 1 : 0);
     let throttle = (k('forward') ? 1 : 0) - (k('back') ? 1 : 0);
     let handbrake = k('handbrake');
+    let padJumpHeld = false;
     let sprint = k('sprint');
     let lookX = this.look.x;
     let lookY = this.look.y;
@@ -113,13 +120,15 @@ export class Input {
 
     for (const pad of navigator.getGamepads?.() ?? []) {
       if (!pad || pad.mapping !== 'standard') continue;
-      // Standard mapping: RT/LT gas/brake, A/RB handbrake (A sprints on foot), Y/B enter/exit, X punch, L3 horn, R3 siren.
+      // On foot, A sprints and RB jumps. Both brake in vehicles.
       const b = (i: number) => pad.buttons[i]?.value ?? 0;
       steer += dead(pad.axes[0] ?? 0);
       throttle += b(7) - b(6) - dead(pad.axes[1] ?? 0);
       lookX += dead(pad.axes[2] ?? 0) * 0.05;
       lookY += dead(pad.axes[3] ?? 0) * 0.04;
-      handbrake ||= b(5) > 0.5 || b(0) > 0.5;
+      const rb = b(5) > 0.5;
+      handbrake ||= rb || b(0) > 0.5;
+      padJumpHeld ||= rb;
       horn ||= b(10) > 0.5;
       sprint ||= b(0) > 0.5;
       const actionHeld = b(3) > 0.5 || b(1) > 0.5;
@@ -144,12 +153,14 @@ export class Input {
     const d = this.drag;
     handbrake ||= !!d?.touch && throttle < 0.1 && gesture(d.moved, performance.now() - d.t0) === 'hold'; // not while accelerating: a resting thumb
 
+    const jump = this.jumpQueued || (padJumpHeld && !this.padJumpHeld);
+    this.padJumpHeld = padJumpHeld;
     this.look.x = this.look.y = 0;
-    this.actionQueued = this.punchQueued = this.sirenQueued = this.viewQueued = false;
+    this.actionQueued = this.jumpQueued = this.punchQueued = this.sirenQueued = this.viewQueued = false;
     this.tapQueued = null;
     lookX *= settings.lookSpeed;
     lookY *= settings.lookSpeed * (settings.invertLook ? -1 : 1);
-    return { steer: clamp1(steer), throttle: clamp1(throttle), handbrake, sprint, lookX, lookY, action, horn, punch, siren, view, tap };
+    return { steer: clamp1(steer), throttle: clamp1(throttle), handbrake, jump, sprint, lookX, lookY, action, horn, punch, siren, view, tap };
   }
 
   set actionLabel(text: string) {
@@ -159,12 +170,17 @@ export class Input {
     b.hidden = !text;
   }
 
+  set jumpAvailable(on: boolean) {
+    if (this.jumpButton) this.jumpButton.hidden = !on;
+  }
+
   private createTouchControls() {
     const root = document.createElement('div');
     root.id = 'touch';
     root.innerHTML = `
       <div class="stick" aria-hidden="true"><div class="knob"></div></div>
-      <button class="action" type="button" hidden></button>`;
+      <button class="action" type="button" hidden></button>
+      <button class="jump" type="button" hidden>Jump</button>`;
     document.body.append(root);
 
     const stick = root.querySelector<HTMLDivElement>('.stick')!;
@@ -206,6 +222,18 @@ export class Input {
 
     this.actionButton = root.querySelector<HTMLButtonElement>('.action')!;
     this.actionButton.addEventListener('pointerdown', () => (this.actionQueued = true));
+    const jump = this.jumpButton = root.querySelector<HTMLButtonElement>('.jump')!;
+    jump.addEventListener('pointerdown', (e) => {
+      if (e.button === 0) this.jumpQueued = true;
+    });
+    jump.addEventListener('keydown', (e) => {
+      if (e.code !== 'Enter' && e.code !== 'Space') return;
+      e.stopPropagation();
+      if (e.repeat) e.preventDefault();
+    });
+    jump.addEventListener('click', (e) => {
+      if (e.detail === 0) this.jumpQueued = true;
+    });
     root.addEventListener('contextmenu', (e) => e.preventDefault());
     this.canvas.addEventListener('contextmenu', (e) => e.preventDefault());
   }

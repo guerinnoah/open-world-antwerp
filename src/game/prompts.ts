@@ -45,5 +45,5 @@ export function controlLines(spec: VehicleSpec | null, tram: boolean, chat: bool
     return [...lines, ...common];
   }
   if (tram) return [`${move} — Drive`, line('handbrake', 'Brake'), line('use', 'Get out'), ...common];
-  return [`${move} — Move`, line('sprint', 'Sprint'), line('punch', 'Punch'), line('use', 'Enter / use'), ...common];
+  return [`${move} — Move`, line('sprint', 'Sprint'), line('handbrake', 'Jump'), line('punch', 'Punch'), line('use', 'Enter / use'), ...common];
 }

@@ -41,7 +41,7 @@ export class Sinking {
       car.sink = wet ? Math.min(car.sink + dt * 0.8, FLOAT_DEPTH) : Math.max(car.sink - dt * 0.8, 0);
     } else if (!host.tram) {
       const p = host.player;
-      const wet = this.water.contains(p.x, p.z);
+      const wet = p.jumpHeight === 0 && this.water.contains(p.x, p.z);
       if (wet && !p.swimming) this.splashDown(p.x, p.z);
       p.swimming = wet;
     }

@@ -15,7 +15,7 @@ describe('prompts', () => {
   });
 
   it('lists the keys that work for what you are in', () => {
-    expect(controlLines(null, false, true)).toEqual(['WASD — Move', 'Shift — Sprint', 'R — Punch', 'E — Enter / use', 'V — Camera', 'P — Map', 'T — Chat']);
+    expect(controlLines(null, false, true)).toEqual(['WASD — Move', 'Shift — Sprint', 'Space — Jump', 'R — Punch', 'E — Enter / use', 'V — Camera', 'P — Map', 'T — Chat']);
     expect(controlLines(null, true, false)).toEqual(['WASD — Drive', 'Space — Brake', 'E — Get out', 'V — Camera', 'P — Map']);
 
     const car = controlLines(spec('city'), false, false);

@@ -8,7 +8,7 @@ const BINDINGS = {
   left: { label: 'Left', key: 'KeyA', also: ['ArrowLeft'] },
   right: { label: 'Right', key: 'KeyD', also: ['ArrowRight'] },
   sprint: { label: 'Sprint, go faster', key: 'ShiftLeft', also: ['ShiftRight'] },
-  handbrake: { label: 'Handbrake', key: 'Space' },
+  handbrake: { label: 'Jump, handbrake', key: 'Space' },
   use: { label: 'Get in or out, use', key: 'KeyE', also: ['KeyF', 'Enter'] },
   punch: { label: 'Punch, next radio station', key: 'KeyR' },
   horn: { label: 'Horn or bell', key: 'KeyH' },

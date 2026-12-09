@@ -49,8 +49,10 @@ describe('key bindings', () => {
     expect(moveKeys()).toBe('ZQSD');
     settings.keys = { forward: 'Numpad8' };
     expect(moveKeys()).toBe('Num 8 A S D');
-    settings.keys = { use: 'KeyG' };
+    settings.keys = { use: 'KeyG', handbrake: 'KeyJ' };
     expect(keyHint('Steal this car')).toBe('Steal this car [G]');
     expect(controlLines(null, false, false)).toContain('G — Enter / use');
+    expect(controlLines(null, false, false)).toContain('J — Jump');
+    expect(controlLines(null, true, false)).toContain('J — Brake');
   });
 });

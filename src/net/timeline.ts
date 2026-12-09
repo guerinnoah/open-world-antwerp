@@ -34,8 +34,9 @@ export class Timeline {
     const b = states.find((s) => s.time > t);
     if (!b) {
       const last = states[states.length - 1];
-      const dt = Math.min(t - last.time, EXTRAPOLATE) / 1000;
-      copy(last, out);
+      const elapsed = t - last.time;
+      const dt = Math.min(elapsed, EXTRAPOLATE) / 1000;
+      copy(last, out, elapsed);
       out.x += last.vx * dt;
       out.z += last.vz * dt;
       out.angle = wrapAngle(last.angle + last.spin * dt);
@@ -43,7 +44,7 @@ export class Timeline {
     }
     const prev = states[states.indexOf(b) - 1];
     const gap = b.time - prev.time;
-    if (prev.mode !== b.mode || gap > MAX_GAP || Math.hypot(b.x - prev.x, b.z - prev.z) > TELEPORT) return copy(prev, out);
+    if (prev.mode !== b.mode || gap > MAX_GAP || Math.hypot(b.x - prev.x, b.z - prev.z) > TELEPORT) return copy(prev, out, t - prev.time);
 
     const u = (t - prev.time) / gap, T = gap / 1000;
     const u2 = u * u, u3 = u2 * u;
@@ -64,11 +65,13 @@ export class Timeline {
     out.steer = prev.steer + (b.steer - prev.steer) * u;
     out.throttle = prev.throttle + (b.throttle - prev.throttle) * u;
     out.sink = prev.sink + (b.sink - prev.sink) * u;
+    out.jumpHeight = prev.jumpHeight + (b.jumpHeight - prev.jumpHeight) * u;
     return true;
   }
 }
 
-function copy(s: PlayerState, out: PlayerState): true {
+function copy(s: PlayerState, out: PlayerState, elapsed = 0): true {
   Object.assign(out, s);
+  if (elapsed >= EXTRAPOLATE) out.jumpHeight = 0;
   return true;
 }
