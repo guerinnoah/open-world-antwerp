@@ -422,35 +422,27 @@ describe('police chase', () => {
     expect(quick).toBeGreaterThan(30);
   });
 
-  it('never spawns a chase car in plain view of the suspect, even on a long edge running past them', () => {
+  it('never spawns a chase car in plain view of the suspect, even on a long edge running past them', ({ onTestFinished }) => {
     const traffic = new Traffic(physics, graph, host, 0);
     const spawn = (traffic as unknown as { spawn(edge: number, forced: typeof PATROL): { v: Vehicle } | undefined }).spawn.bind(traffic);
     const suspect: Suspect = { x: 140, z: 5, vx: 0, vz: 0, speed: 60 / 3.6, ram: false, hidden: false, car: null };
     traffic.pursue(1, suspect);
-    let placed = 0, refused = 0;
-    for (let n = 0; n < 60; n++) {
+    const random = vi.spyOn(Math, 'random');
+    onTestFinished(() => { random.mockRestore(); });
+    const spawnDistance = (sample: number) => {
+      random.mockReturnValue(sample);
       const d = spawn(1, PATROL);
-      if (!d) {
-        refused++;
-        continue;
-      }
-      placed++;
-      expect(Math.hypot(d.v.x - suspect.x, d.v.z - suspect.z)).toBeGreaterThanOrEqual(90);
+      if (!d) return;
+      const distance = Math.hypot(d.v.x - suspect.x, d.v.z - suspect.z);
       traffic.despawn(d.v);
-    }
-    expect(placed).toBeGreaterThan(0);
-    expect(refused).toBeGreaterThan(0);
-    // Round a corner it may: old-town streets are too slow to come from further off.
+      return distance;
+    };
+    expect(spawnDistance(0.1)).toBeGreaterThanOrEqual(90);
+    expect(spawnDistance(0.5)).toBeUndefined();
+
     const wall = vi.spyOn(physics, 'castStatic').mockReturnValue(0);
-    let close = false;
-    for (let n = 0; n < 60; n++) {
-      const d = spawn(1, PATROL);
-      if (!d) continue;
-      close ||= Math.hypot(d.v.x - suspect.x, d.v.z - suspect.z) < 90;
-      traffic.despawn(d.v);
-    }
-    wall.mockRestore();
-    expect(close).toBe(true);
+    onTestFinished(() => { wall.mockRestore(); });
+    expect(spawnDistance(0.5)).toBeLessThan(90);
     traffic.pursue(0, null);
   });
 
